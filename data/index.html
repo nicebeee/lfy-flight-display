@@ -1,0 +1,1030 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ESP32 Flight Display</title>
+<style>
+  :root {
+    --green:  #00ff88;
+    --cyan:   #00cfff;
+    --amber:  #ffb300;
+    --red:    #ff3333;
+    --bg:     #080c10;
+    --panel:  #0d1520;
+    --border: #1a3050;
+    --glass:  rgba(0,30,60,0.7);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--green);
+    font-family: 'Courier New', monospace;
+    height: 100vh;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  /* ─── LAYOUT ─────────────────────────────────────────────── */
+  #cockpit {
+    display: grid;
+    grid-template-columns: 220px 1fr 220px;
+    grid-template-rows: 48px 1fr 80px;
+    height: 100vh;
+    gap: 6px;
+    padding: 6px;
+  }
+
+  /* ─── TOP BAR ────────────────────────────────────────────── */
+  #top-bar {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0 16px;
+  }
+  #top-bar .logo { color: var(--cyan); font-size: 13px; letter-spacing: 3px; }
+  #top-bar #ws-status {
+    display: flex; align-items: center; gap: 8px; font-size: 12px;
+  }
+  #status-dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--red); box-shadow: 0 0 8px var(--red);
+    transition: all 0.3s;
+  }
+  #status-dot.connected { background: var(--green); box-shadow: 0 0 8px var(--green); }
+
+  /* ─── LEFT PANEL ─────────────────────────────────────────── */
+  #left-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  /* ─── RIGHT PANEL ────────────────────────────────────────── */
+  #right-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  /* ─── 3D VIEWPORT ────────────────────────────────────────── */
+  #viewport-wrap {
+    position: relative;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  #three-canvas { display: block; width: 100%; height: 100%; }
+
+  /* Overlay HUD */
+  #hud-overlay {
+    position: absolute; inset: 0;
+    pointer-events: none;
+  }
+  #hud-crosshair {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: 60px; height: 60px;
+  }
+  .crosshair-line {
+    position: absolute;
+    background: rgba(0,255,136,0.5);
+  }
+  .ch-h { top: 50%; left: 0; right: 0; height: 1px; transform: translateY(-50%); }
+  .ch-v { left: 50%; top: 0; bottom: 0; width: 1px; transform: translateX(-50%); }
+  .ch-l, .ch-r { top: 50%; width: 12px; height: 2px; background: var(--green); }
+  .ch-l { left: 0; }
+  .ch-r { right: 0; }
+  .ch-t, .ch-b { left: 50%; height: 12px; width: 2px; background: var(--green); }
+  .ch-t { top: 0; }
+  .ch-b { bottom: 0; }
+
+  /* ─── BOTTOM BAR ─────────────────────────────────────────── */
+  #bottom-bar {
+    grid-column: 1 / -1;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    align-items: center;
+    padding: 0 12px;
+    gap: 6px;
+  }
+  .data-cell {
+    text-align: center;
+  }
+  .data-cell .label {
+    font-size: 9px;
+    color: #4a7a9b;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+  }
+  .data-cell .value {
+    font-size: 22px;
+    font-weight: bold;
+    color: var(--cyan);
+    text-shadow: 0 0 12px rgba(0,207,255,0.5);
+  }
+  .data-cell .unit {
+    font-size: 10px;
+    color: #4a7a9b;
+  }
+
+  /* ─── INSTRUMENT PANEL ───────────────────────────────────── */
+  .instrument {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    position: relative;
+  }
+  .instrument-title {
+    font-size: 9px;
+    letter-spacing: 2px;
+    color: #4a7a9b;
+    margin-bottom: 6px;
+  }
+  .instrument canvas {
+    display: block;
+  }
+  .instrument-value {
+    font-size: 13px;
+    color: var(--green);
+    margin-top: 4px;
+    text-align: center;
+  }
+
+  /* ─── PITCH LADDER ───────────────────────────────────────── */
+  #pitch-bar-wrap {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+  }
+
+  /* ─── CORNER GLOW ────────────────────────────────────────── */
+  .corner-glow {
+    position: absolute;
+    width: 40px; height: 40px;
+    border-color: var(--border);
+    border-style: solid;
+    opacity: 0.4;
+  }
+  .corner-glow.tl { top: 4px; left: 4px;  border-width: 1px 0 0 1px; }
+  .corner-glow.tr { top: 4px; right: 4px; border-width: 1px 1px 0 0; }
+  .corner-glow.bl { bottom: 4px; left: 4px;  border-width: 0 0 1px 1px; }
+  .corner-glow.br { bottom: 4px; right: 4px; border-width: 0 1px 1px 0; }
+
+  /* ─── SCANLINE EFFECT ────────────────────────────────────── */
+  body::after {
+    content: '';
+    position: fixed; inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,0,0,0.04) 2px,
+      rgba(0,0,0,0.04) 4px
+    );
+    pointer-events: none;
+    z-index: 9999;
+  }
+
+  /* Предупреждение */
+  #demo-badge {
+    position: absolute;
+    top: 6px; right: 8px;
+    font-size: 9px;
+    color: var(--amber);
+    letter-spacing: 1px;
+    animation: blink 1.5s ease-in-out infinite;
+  }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.3} }
+</style>
+</head>
+<body>
+
+<div id="cockpit">
+
+  <!-- TOP BAR -->
+  <div id="top-bar">
+    <div class="logo">✈ ESP32 FLIGHT DISPLAY</div>
+    <div id="ws-status">
+      <div id="status-dot"></div>
+      <span id="status-text">DISCONNECTED</span>
+    </div>
+    <div style="font-size:11px;color:#4a7a9b;" id="uptime-display">UP: 0s</div>
+  </div>
+
+  <!-- LEFT PANEL -->
+  <div id="left-panel">
+
+    <!-- Artificial Horizon -->
+    <div class="instrument" style="flex:1;">
+      <div class="corner-glow tl"></div><div class="corner-glow tr"></div>
+      <div class="corner-glow bl"></div><div class="corner-glow br"></div>
+      <div class="instrument-title">ATTITUDE INDICATOR</div>
+      <canvas id="ah-canvas" width="190" height="190"></canvas>
+      <div class="instrument-value" id="ah-readout">P: 0.0° R: 0.0°</div>
+    </div>
+
+    <!-- G-Meter -->
+    <div class="instrument" style="height:130px;">
+      <div class="instrument-title">G-FORCE</div>
+      <canvas id="g-canvas" width="190" height="90"></canvas>
+      <div class="instrument-value" id="g-readout">1.00 G</div>
+    </div>
+
+  </div>
+
+  <!-- 3D VIEWPORT -->
+  <div id="viewport-wrap">
+    <canvas id="three-canvas"></canvas>
+    <div id="hud-overlay">
+      <div id="hud-crosshair">
+        <div class="crosshair-line ch-h"></div>
+        <div class="crosshair-line ch-v"></div>
+        <div class="ch-l"></div>
+        <div class="ch-r"></div>
+        <div class="ch-t"></div>
+        <div class="ch-b"></div>
+      </div>
+    </div>
+    <div id="demo-badge" style="display:none;">⚠ DEMO MODE</div>
+  </div>
+
+  <!-- RIGHT PANEL -->
+  <div id="right-panel">
+
+    <!-- Compass / Heading -->
+    <div class="instrument" style="height:140px;">
+      <div class="corner-glow tl"></div><div class="corner-glow tr"></div>
+      <div class="corner-glow bl"></div><div class="corner-glow br"></div>
+      <div class="instrument-title">HEADING</div>
+      <canvas id="compass-canvas" width="190" height="100"></canvas>
+      <div class="instrument-value" id="compass-readout">HDG: 0°</div>
+    </div>
+
+    <!-- Variometer / Vertical Speed -->
+    <div class="instrument" style="flex:1;">
+      <div class="instrument-title">ACCELEROMETER AXES</div>
+      <canvas id="axes-canvas" width="190" height="160"></canvas>
+      <div class="instrument-value" style="font-size:10px;" id="axes-readout">X:0 Y:0 Z:0</div>
+    </div>
+
+  </div>
+
+  <!-- BOTTOM BAR -->
+  <div id="bottom-bar">
+    <div class="data-cell">
+      <div class="label">PITCH</div>
+      <div class="value" id="val-pitch">0.0</div>
+      <div class="unit">DEG</div>
+    </div>
+    <div class="data-cell">
+      <div class="label">ROLL</div>
+      <div class="value" id="val-roll">0.0</div>
+      <div class="unit">DEG</div>
+    </div>
+    <div class="data-cell">
+      <div class="label">G-FORCE</div>
+      <div class="value" id="val-g">1.00</div>
+      <div class="unit">G</div>
+    </div>
+    <div class="data-cell">
+      <div class="label">AX / AY / AZ</div>
+      <div class="value" style="font-size:14px;" id="val-axes">0/0/1</div>
+      <div class="unit">g</div>
+    </div>
+    <div class="data-cell">
+      <div class="label">SENSOR</div>
+      <div class="value" style="font-size:14px; color:var(--amber);" id="val-status">NO SIGNAL</div>
+      <div class="unit">MMA8452Q</div>
+    </div>
+  </div>
+
+</div>
+
+<!-- Three.js + MQTT.js -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r134/three.min.js"></script>
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<script>
+"use strict";
+
+const MQTT_BROKER = 'wss://broker.hivemq.com:8884/mqtt';
+const MQTT_TOPIC  = 'lfy-flight-display/sensor';
+
+// ─── STATE ─────────────────────────────────────────────────────────────────
+const state = {
+  pitch: 0, roll: 0,
+  ax: 0, ay: 0, az: 1,
+  g: 1,
+  connected: false,
+  demoMode: false,
+  demoT: 0,
+  uptime: 0,
+  heading: 0,
+};
+
+// ─── MQTT ───────────────────────────────────────────────────────────────────
+function setStatus(connected) {
+  const dot  = document.getElementById('status-dot');
+  const text = document.getElementById('status-text');
+  dot.className    = connected ? 'connected' : '';
+  text.textContent = connected ? 'CONNECTED' : 'DISCONNECTED';
+}
+
+function startDemoMode() {
+  state.demoMode = true;
+  document.getElementById('demo-badge').style.display = 'block';
+}
+
+const mqttClient = mqtt.connect(MQTT_BROKER, {
+  clientId: 'web-flight-' + Math.random().toString(16).substr(2, 8),
+  reconnectPeriod: 3000,
+  connectTimeout: 10000,
+});
+
+mqttClient.on('connect', () => {
+  mqttClient.subscribe(MQTT_TOPIC);
+  state.connected = true;
+  state.demoMode  = false;
+  setStatus(true);
+  document.getElementById('demo-badge').style.display = 'none';
+});
+
+mqttClient.on('message', (topic, message) => {
+  try {
+    const d = JSON.parse(message.toString());
+    if (d.p != null) state.pitch  = d.p;
+    if (d.r != null) state.roll   = d.r;
+    if (d.g != null) state.g      = d.g;
+    if (d.v != null && !d.v) startDemoMode();
+  } catch(e) {}
+});
+
+mqttClient.on('offline', () => {
+  state.connected = false;
+  setStatus(false);
+  startDemoMode();
+});
+
+// ─── THREE.JS SCENE ─────────────────────────────────────────────────────────
+const canvas = document.getElementById('three-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.2;
+
+const scene = new THREE.Scene();
+
+// Sky gradient background
+const skyGeo = new THREE.SphereGeometry(50, 32, 32);
+const skyMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide,
+  uniforms: { time: { value: 0 } },
+  vertexShader: `
+    varying vec3 vPos;
+    void main() { vPos = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }
+  `,
+  fragmentShader: `
+    varying vec3 vPos;
+    void main() {
+      float t = clamp((vPos.y + 30.0) / 60.0, 0., 1.);
+      vec3 top = vec3(0.01, 0.04, 0.12);
+      vec3 mid = vec3(0.0, 0.12, 0.25);
+      vec3 bot = vec3(0.05, 0.10, 0.05);
+      vec3 col = t > 0.5 ? mix(mid, top, (t-0.5)*2.0) : mix(bot, mid, t*2.0);
+      gl_FragColor = vec4(col, 1.);
+    }
+  `
+});
+scene.add(new THREE.Mesh(skyGeo, skyMat));
+
+// Stars
+const starGeo = new THREE.BufferGeometry();
+const starVerts = [];
+for (let i = 0; i < 1500; i++) {
+  const theta = Math.random() * Math.PI * 2;
+  const phi   = Math.acos(2 * Math.random() - 1);
+  const r = 45 + Math.random() * 4;
+  starVerts.push(
+    r * Math.sin(phi) * Math.cos(theta),
+    r * Math.cos(phi),
+    r * Math.sin(phi) * Math.sin(theta)
+  );
+}
+starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starVerts, 3));
+scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.12, sizeAttenuation: true })));
+
+// Ground plane (far below, gives reference)
+const groundGeo = new THREE.PlaneGeometry(200, 200, 40, 40);
+const groundMat = new THREE.MeshLambertMaterial({ color: 0x0d2a0d, wireframe: true, opacity: 0.3, transparent: true });
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -25;
+scene.add(ground);
+
+// Lights
+const ambient = new THREE.AmbientLight(0x112233, 0.8);
+scene.add(ambient);
+
+const sun = new THREE.DirectionalLight(0xffeedd, 1.5);
+sun.position.set(5, 8, 3);
+sun.castShadow = true;
+scene.add(sun);
+
+const rimLight = new THREE.DirectionalLight(0x003366, 0.6);
+rimLight.position.set(-5, -2, -5);
+scene.add(rimLight);
+
+// ─── AIRPLANE MODEL ─────────────────────────────────────────────────────────
+function createAirplane() {
+  const group = new THREE.Group();
+  const matBody  = new THREE.MeshPhongMaterial({ color: 0xdde8f0, specular: 0x446688, shininess: 80 });
+  const matWing  = new THREE.MeshPhongMaterial({ color: 0xc8d8e8, specular: 0x334455, shininess: 60 });
+  const matNose  = new THREE.MeshPhongMaterial({ color: 0x22aaff, specular: 0x88ccff, shininess: 120 });
+  const matGlass = new THREE.MeshPhongMaterial({ color: 0x88ccff, specular: 0xffffff, shininess: 200, transparent: true, opacity: 0.6 });
+  const matEngine= new THREE.MeshPhongMaterial({ color: 0x445566, specular: 0x223344, shininess: 40 });
+  const matExhaust= new THREE.MeshPhongMaterial({ color: 0x222222 });
+
+  // Fuselage
+  const pts = [];
+  for (let i = 0; i <= 20; i++) {
+    const t = i / 20;
+    let r;
+    if (t < 0.1)       r = t * 10 * 0.18;
+    else if (t < 0.7)  r = 0.18 + (t - 0.1) * 0.033;
+    else                r = 0.18 + 0.6 * 0.033 - (t - 0.7) * 0.08;
+    pts.push(new THREE.Vector2(Math.max(0.01, r), (t - 0.5) * 4.2));
+  }
+  const fuselageGeo = new THREE.LatheGeometry(pts, 18);
+  const fuselage = new THREE.Mesh(fuselageGeo, matBody);
+  fuselage.rotation.x = Math.PI / 2;
+  group.add(fuselage);
+
+  // Cockpit glass bubble
+  const glassGeo = new THREE.SphereGeometry(0.22, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+  const glass = new THREE.Mesh(glassGeo, matGlass);
+  glass.position.set(0, 0.2, -0.5);
+  group.add(glass);
+
+  // Nose cone
+  const noseCone = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.7, 16), matNose);
+  noseCone.rotation.x = -Math.PI / 2;
+  noseCone.position.z = 2.45;
+  group.add(noseCone);
+
+  // Main wings (swept)
+  const wingShape = new THREE.Shape();
+  wingShape.moveTo(0, 0.05);
+  wingShape.lineTo(0, -0.05);
+  wingShape.lineTo(2.8, -0.3);
+  wingShape.lineTo(3.2, -0.25);
+  wingShape.lineTo(3.2, -0.15);
+  wingShape.lineTo(0.4, 0.05);
+  wingShape.closePath();
+
+  const wingExt = { depth: 0.04, bevelEnabled: false };
+  const wingGeo = new THREE.ExtrudeGeometry(wingShape, wingExt);
+
+  const wingR = new THREE.Mesh(wingGeo, matWing);
+  wingR.rotation.x = Math.PI / 2;
+  wingR.position.set(0, -0.05, 0.2);
+  group.add(wingR);
+
+  const wingL = wingR.clone();
+  wingL.scale.x = -1;
+  group.add(wingL);
+
+  // Wing tips - winglets
+  const wingletGeo = new THREE.BoxGeometry(0.04, 0.35, 0.25);
+  const wingletR = new THREE.Mesh(wingletGeo, matWing);
+  wingletR.position.set(3.22, 0.15, 0.08);
+  wingletR.rotation.z = 0.15;
+  group.add(wingletR);
+  const wingletL = wingletR.clone();
+  wingletL.position.x = -3.22;
+  wingletL.rotation.z = -0.15;
+  group.add(wingletL);
+
+  // Horizontal stabilizer (rear)
+  const stabShape = new THREE.Shape();
+  stabShape.moveTo(0, 0.03);
+  stabShape.lineTo(0, -0.03);
+  stabShape.lineTo(1.2, -0.18);
+  stabShape.lineTo(1.4, -0.14);
+  stabShape.lineTo(1.4, -0.07);
+  stabShape.lineTo(0.2, 0.03);
+  stabShape.closePath();
+  const stabExt = { depth: 0.03, bevelEnabled: false };
+  const stabR = new THREE.Mesh(new THREE.ExtrudeGeometry(stabShape, stabExt), matWing);
+  stabR.rotation.x = Math.PI / 2;
+  stabR.position.set(0, -0.04, -1.8);
+  group.add(stabR);
+  const stabL = stabR.clone();
+  stabL.scale.x = -1;
+  group.add(stabL);
+
+  // Vertical stabilizer
+  const finShape = new THREE.Shape();
+  finShape.moveTo(0, 0);
+  finShape.lineTo(-0.5, 0);
+  finShape.lineTo(-0.7, 0.55);
+  finShape.lineTo(-0.3, 0.75);
+  finShape.lineTo(0, 0.6);
+  finShape.closePath();
+  const fin = new THREE.Mesh(new THREE.ExtrudeGeometry(finShape, { depth: 0.04, bevelEnabled: false }), matWing);
+  fin.rotation.y = -Math.PI / 2;
+  fin.position.set(0.02, 0, -1.6);
+  group.add(fin);
+
+  // Engines (under wings)
+  function addEngine(x) {
+    const eng = new THREE.Group();
+    const nacelle = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.11, 0.7, 16), matEngine);
+    nacelle.rotation.x = Math.PI / 2;
+    eng.add(nacelle);
+    const intake = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.02, 8, 24), matNose);
+    intake.rotation.x = Math.PI / 2;
+    intake.position.z = 0.38;
+    eng.add(intake);
+    const exhaust = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.09, 0.2, 16), matExhaust);
+    exhaust.rotation.x = Math.PI / 2;
+    exhaust.position.z = -0.45;
+    eng.add(exhaust);
+    const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.18, 0.4), matEngine);
+    pylon.position.y = 0.15;
+    eng.add(pylon);
+    eng.position.set(x, -0.18, 0.3);
+    group.add(eng);
+  }
+  addEngine(1.1);
+  addEngine(-1.1);
+
+  // Landing lights
+  const lightGeo = new THREE.SphereGeometry(0.04, 8, 8);
+  const lightMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const ll = new THREE.Mesh(lightGeo, lightMat);
+  ll.position.set(0, 0, 2.5);
+  group.add(ll);
+
+  // Engine glow point lights
+  const glowR = new THREE.PointLight(0x4488ff, 0.3, 2);
+  glowR.position.set(1.1, -0.18, -0.7);
+  group.add(glowR);
+  const glowL = new THREE.PointLight(0x4488ff, 0.3, 2);
+  glowL.position.set(-1.1, -0.18, -0.7);
+  group.add(glowL);
+
+  return group;
+}
+
+const airplane = createAirplane();
+scene.add(airplane);
+
+// Camera
+const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
+camera.position.set(0, 2.5, 9);
+camera.lookAt(0, 0, 0);
+
+// ─── RESIZE ──────────────────────────────────────────────────────────────────
+function resizeRenderer() {
+  const wrap = document.getElementById('viewport-wrap');
+  const w = wrap.clientWidth;
+  const h = wrap.clientHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+resizeRenderer();
+window.addEventListener('resize', resizeRenderer);
+
+// ─── SMOOTH VALUES ────────────────────────────────────────────────────────────
+const smooth = { pitch: 0, roll: 0, g: 1, ax: 0, ay: 0, az: 1 };
+const LERP = 0.12;
+
+// ─── INSTRUMENTS ─────────────────────────────────────────────────────────────
+
+// Artificial Horizon
+const ahCanvas = document.getElementById('ah-canvas');
+const ahCtx = ahCanvas.getContext('2d');
+
+function drawAH(pitch, roll) {
+  const W = ahCanvas.width, H = ahCanvas.height;
+  const cx = W / 2, cy = H / 2;
+  const R = W / 2 - 6;
+
+  ahCtx.clearRect(0, 0, W, H);
+
+  // Clip to circle
+  ahCtx.save();
+  ahCtx.beginPath();
+  ahCtx.arc(cx, cy, R, 0, Math.PI * 2);
+  ahCtx.clip();
+
+  const rollRad = roll * Math.PI / 180;
+  const pitchOffset = pitch * (R / 50); // scale: 50° = R pixels
+
+  // Sky
+  ahCtx.fillStyle = '#0044aa';
+  ahCtx.fillRect(0, 0, W, H);
+
+  // Ground with roll
+  ahCtx.save();
+  ahCtx.translate(cx, cy + pitchOffset);
+  ahCtx.rotate(-rollRad);
+
+  ahCtx.fillStyle = '#5a3200';
+  ahCtx.fillRect(-W, 0, W * 2, H * 2);
+
+  // Horizon line
+  ahCtx.strokeStyle = 'rgba(255,255,255,0.9)';
+  ahCtx.lineWidth = 2;
+  ahCtx.beginPath();
+  ahCtx.moveTo(-W, 0);
+  ahCtx.lineTo(W, 0);
+  ahCtx.stroke();
+
+  // Pitch ladder
+  ahCtx.strokeStyle = 'rgba(255,255,255,0.6)';
+  ahCtx.fillStyle = 'rgba(255,255,255,0.7)';
+  ahCtx.lineWidth = 1;
+  ahCtx.font = '9px Courier New';
+  ahCtx.textAlign = 'right';
+  for (let deg = -30; deg <= 30; deg += 10) {
+    if (deg === 0) continue;
+    const y = -deg * (R / 50);
+    const len = (deg % 20 === 0) ? 32 : 20;
+    ahCtx.beginPath();
+    ahCtx.moveTo(-len, y); ahCtx.lineTo(-6, y);
+    ahCtx.moveTo(6, y);   ahCtx.lineTo(len, y);
+    ahCtx.stroke();
+    ahCtx.fillText(Math.abs(deg), -len - 2, y + 4);
+  }
+  ahCtx.restore();
+
+  // Fixed aircraft symbol
+  ahCtx.strokeStyle = '#ffcc00';
+  ahCtx.lineWidth = 2.5;
+  ahCtx.beginPath();
+  // Wings
+  ahCtx.moveTo(cx - 40, cy); ahCtx.lineTo(cx - 10, cy);
+  ahCtx.moveTo(cx + 10, cy); ahCtx.lineTo(cx + 40, cy);
+  // Center dot
+  ahCtx.arc(cx, cy, 4, 0, Math.PI * 2);
+  // Vertical line
+  ahCtx.moveTo(cx, cy - 8); ahCtx.lineTo(cx, cy - 2);
+  ahCtx.stroke();
+
+  // Roll indicator arc
+  ahCtx.strokeStyle = 'rgba(255,255,255,0.3)';
+  ahCtx.lineWidth = 1;
+  ahCtx.beginPath();
+  ahCtx.arc(cx, cy, R - 8, -Math.PI * 1.1, -Math.PI * 0.1);  // top arc minus top
+  ahCtx.stroke();
+
+  // Roll pointer
+  ahCtx.save();
+  ahCtx.translate(cx, cy);
+  ahCtx.rotate(-rollRad);
+  ahCtx.fillStyle = 'rgba(255,255,255,0.8)';
+  ahCtx.beginPath();
+  ahCtx.moveTo(0, -(R - 8));
+  ahCtx.lineTo(-5, -(R - 18));
+  ahCtx.lineTo(5, -(R - 18));
+  ahCtx.closePath();
+  ahCtx.fill();
+  ahCtx.restore();
+
+  // Roll markers
+  for (const deg of [-60,-45,-30,-20,-10,10,20,30,45,60]) {
+    const a = (deg - 90) * Math.PI / 180;
+    const len = (Math.abs(deg) % 30 === 0) ? 10 : 6;
+    ahCtx.save();
+    ahCtx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ahCtx.lineWidth = 1;
+    ahCtx.beginPath();
+    ahCtx.moveTo(cx + (R-8)*Math.cos(a), cy + (R-8)*Math.sin(a));
+    ahCtx.lineTo(cx + (R-8+len)*Math.cos(a), cy + (R-8+len)*Math.sin(a));
+    ahCtx.stroke();
+    ahCtx.restore();
+  }
+
+  ahCtx.restore();
+
+  // Bezel
+  ahCtx.strokeStyle = '#1a3050';
+  ahCtx.lineWidth = 5;
+  ahCtx.beginPath();
+  ahCtx.arc(cx, cy, R + 2, 0, Math.PI * 2);
+  ahCtx.stroke();
+  ahCtx.strokeStyle = '#4a7a9b';
+  ahCtx.lineWidth = 1;
+  ahCtx.beginPath();
+  ahCtx.arc(cx, cy, R + 4, 0, Math.PI * 2);
+  ahCtx.stroke();
+}
+
+// G-Meter
+const gCanvas = document.getElementById('g-canvas');
+const gCtx = gCanvas.getContext('2d');
+
+function drawGMeter(g) {
+  const W = gCanvas.width, H = gCanvas.height;
+  gCtx.clearRect(0, 0, W, H);
+
+  const cx = W / 2, cy = H - 10;
+  const R = H - 20;
+  const startAngle = Math.PI;
+  const endAngle   = 0;
+
+  // Background arc
+  gCtx.strokeStyle = '#1a3050';
+  gCtx.lineWidth = 18;
+  gCtx.beginPath();
+  gCtx.arc(cx, cy, R, startAngle, endAngle, false);
+  gCtx.stroke();
+
+  // Range: 0..5g  => map g to 0..1
+  const ratio = Math.min(Math.max((g - 0) / 5, 0), 1);
+  const angle = startAngle + ratio * (endAngle + Math.PI);
+
+  // Color: green < 2g, amber 2-3g, red >3g
+  let color = '#00ff88';
+  if (g > 3) color = '#ff3333';
+  else if (g > 2) color = '#ffb300';
+
+  gCtx.strokeStyle = color;
+  gCtx.lineWidth = 14;
+  gCtx.shadowColor = color;
+  gCtx.shadowBlur = 10;
+  gCtx.beginPath();
+  gCtx.arc(cx, cy, R, startAngle, angle, false);
+  gCtx.stroke();
+  gCtx.shadowBlur = 0;
+
+  // Needle
+  const nx = cx + R * Math.cos(angle);
+  const ny = cy + R * Math.sin(angle);
+  gCtx.strokeStyle = '#ffffff';
+  gCtx.lineWidth = 2;
+  gCtx.beginPath();
+  gCtx.moveTo(cx, cy);
+  gCtx.lineTo(nx, ny);
+  gCtx.stroke();
+
+  // Labels
+  gCtx.fillStyle = '#4a7a9b';
+  gCtx.font = '9px Courier New';
+  gCtx.textAlign = 'center';
+  for (let v = 0; v <= 5; v++) {
+    const r2 = startAngle + (v / 5) * Math.PI;
+    const lx = cx + (R + 10) * Math.cos(r2);
+    const ly = cy + (R + 10) * Math.sin(r2);
+    gCtx.fillText(v + 'G', lx, ly);
+  }
+}
+
+// Compass tape
+const compassCanvas = document.getElementById('compass-canvas');
+const compassCtx = compassCanvas.getContext('2d');
+const DIRS = ['N','NE','E','SE','S','SW','W','NW'];
+
+function drawCompass(hdg) {
+  const W = compassCanvas.width, H = compassCanvas.height;
+  compassCtx.clearRect(0, 0, W, H);
+
+  // Background
+  compassCtx.fillStyle = '#0d1520';
+  compassCtx.fillRect(0, 0, W, H);
+
+  const degPerPx = W / 90; // 90° shown
+  const offset = (hdg % 360) * degPerPx;
+
+  compassCtx.save();
+  compassCtx.rect(0, 0, W, H);
+  compassCtx.clip();
+
+  for (let d = -180; d <= 540; d += 5) {
+    const x = W / 2 + (d - hdg) * degPerPx;
+    if (x < -20 || x > W + 20) continue;
+
+    const isMajor = d % 10 === 0;
+    compassCtx.strokeStyle = isMajor ? '#4a7a9b' : '#1a3050';
+    compassCtx.lineWidth = isMajor ? 1.5 : 0.8;
+    const tickH = isMajor ? 14 : 8;
+    compassCtx.beginPath();
+    compassCtx.moveTo(x, 0);
+    compassCtx.lineTo(x, tickH);
+    compassCtx.stroke();
+
+    if (d % 45 === 0) {
+      const label = DIRS[Math.floor(((d % 360) + 360) % 360 / 45)];
+      compassCtx.fillStyle = '#00cfff';
+      compassCtx.font = 'bold 11px Courier New';
+      compassCtx.textAlign = 'center';
+      compassCtx.fillText(label, x, 30);
+    } else if (isMajor) {
+      const deg = ((d % 360) + 360) % 360;
+      compassCtx.fillStyle = '#4a7a9b';
+      compassCtx.font = '9px Courier New';
+      compassCtx.textAlign = 'center';
+      compassCtx.fillText(deg, x, 28);
+    }
+  }
+  compassCtx.restore();
+
+  // Center marker
+  compassCtx.fillStyle = 'rgba(0,255,136,0.9)';
+  compassCtx.beginPath();
+  compassCtx.moveTo(W/2 - 6, 35);
+  compassCtx.lineTo(W/2 + 6, 35);
+  compassCtx.lineTo(W/2, 45);
+  compassCtx.closePath();
+  compassCtx.fill();
+
+  // Current heading display
+  compassCtx.fillStyle = '#00ff88';
+  compassCtx.font = 'bold 18px Courier New';
+  compassCtx.textAlign = 'center';
+  compassCtx.fillText(Math.round(hdg).toString().padStart(3, '0') + '°', W/2, 72);
+}
+
+// Axes bar chart
+const axesCanvas = document.getElementById('axes-canvas');
+const axCtx = axesCanvas.getContext('2d');
+
+function drawAxes(ax, ay, az) {
+  const W = axesCanvas.width, H = axesCanvas.height;
+  axCtx.clearRect(0, 0, W, H);
+
+  const labels = ['AX', 'AY', 'AZ'];
+  const values = [ax, ay, az];
+  const colors = ['#ff4466', '#44ff88', '#4488ff'];
+  const barW = 40;
+  const centerY = H / 2 + 10;
+  const maxH = centerY - 15;
+  const spacing = (W - barW * 3) / 4;
+
+  // Zero line
+  axCtx.strokeStyle = '#1a3050';
+  axCtx.lineWidth = 1;
+  axCtx.beginPath();
+  axCtx.moveTo(0, centerY);
+  axCtx.lineTo(W, centerY);
+  axCtx.stroke();
+
+  // Scale markers
+  axCtx.fillStyle = '#2a4a6a';
+  axCtx.font = '8px Courier New';
+  axCtx.textAlign = 'right';
+  axCtx.fillText('+1g', W - 4, centerY - maxH + 10);
+  axCtx.fillText('-1g', W - 4, centerY + maxH - 2);
+
+  for (let i = 0; i < 3; i++) {
+    const x = spacing + i * (barW + spacing);
+    const v = Math.max(-1, Math.min(1, values[i]));
+    const barH = Math.abs(v) * maxH;
+    const barY = v >= 0 ? centerY - barH : centerY;
+
+    // Bar shadow
+    axCtx.fillStyle = 'rgba(0,0,0,0.3)';
+    axCtx.fillRect(x + 2, barY + 2, barW, barH || 1);
+
+    // Bar
+    axCtx.fillStyle = colors[i];
+    axCtx.shadowColor = colors[i];
+    axCtx.shadowBlur = 8;
+    axCtx.fillRect(x, barY, barW, barH || 1);
+    axCtx.shadowBlur = 0;
+
+    // Label
+    axCtx.fillStyle = colors[i];
+    axCtx.font = 'bold 10px Courier New';
+    axCtx.textAlign = 'center';
+    axCtx.fillText(labels[i], x + barW / 2, H - 4);
+
+    // Value
+    axCtx.fillStyle = '#ffffff';
+    axCtx.font = '9px Courier New';
+    const valY = v >= 0 ? barY - 3 : barY + barH + 11;
+    axCtx.fillText(values[i].toFixed(2), x + barW / 2, valY);
+  }
+}
+
+// ─── DEMO ANIMATION ───────────────────────────────────────────────────────────
+function getDemoData(t) {
+  return {
+    pitch:  Math.sin(t * 0.4) * 20,
+    roll:   Math.sin(t * 0.6 + 1) * 35,
+    ax:     Math.sin(t * 0.4) * 0.34,
+    ay:     Math.sin(t * 0.6 + 1) * 0.57,
+    az:     0.85 + Math.cos(t * 0.3) * 0.1,
+    g:      1 + Math.abs(Math.sin(t * 0.5)) * 0.4,
+  };
+}
+
+// ─── MAIN LOOP ────────────────────────────────────────────────────────────────
+let lastTime = 0;
+let frameCount = 0;
+
+function animate(time) {
+  requestAnimationFrame(animate);
+  const dt = Math.min((time - lastTime) / 1000, 0.1);
+  lastTime = time;
+  state.demoT += dt;
+  frameCount++;
+
+  // Fill from demo if not connected
+  if (state.demoMode || !state.connected) {
+    const d = getDemoData(state.demoT);
+    state.pitch = d.pitch; state.roll = d.roll;
+    state.ax = d.ax; state.ay = d.ay; state.az = d.az;
+    state.g = d.g;
+  }
+
+  // Simulate heading drift (since no magnetometer)
+  state.heading = (state.heading + state.roll * 0.01 * dt * 60 + 360) % 360;
+
+  // Smooth interpolation
+  smooth.pitch += (state.pitch - smooth.pitch) * LERP;
+  smooth.roll  += (state.roll  - smooth.roll)  * LERP;
+  smooth.g     += (state.g     - smooth.g)     * LERP;
+  smooth.ax    += (state.ax    - smooth.ax)    * LERP;
+  smooth.ay    += (state.ay    - smooth.ay)    * LERP;
+  smooth.az    += (state.az    - smooth.az)    * LERP;
+
+  // ── Apply rotation to airplane ──
+  const pitchRad = smooth.pitch * Math.PI / 180;
+  const rollRad  = smooth.roll  * Math.PI / 180;
+
+  airplane.rotation.x = pitchRad;   // Нос вверх/вниз
+  airplane.rotation.z = -rollRad;   // Крен
+
+  // Slow yaw rotation in demo
+  if (state.demoMode) {
+    airplane.rotation.y = Math.sin(state.demoT * 0.15) * 0.2;
+  }
+
+  // Camera slight drift
+  camera.position.x = Math.sin(state.demoT * 0.08) * 0.3;
+  camera.lookAt(0, 0, 0);
+
+  // ── Render 3D ──
+  renderer.render(scene, camera);
+
+  // ── Instruments (every 2nd frame) ──
+  if (frameCount % 2 === 0) {
+    drawAH(smooth.pitch, smooth.roll);
+    drawGMeter(smooth.g);
+    drawCompass(state.heading);
+    drawAxes(smooth.ax, smooth.ay, smooth.az);
+  }
+
+  // ── DOM updates (every 3rd frame) ──
+  if (frameCount % 3 === 0) {
+    const p = smooth.pitch.toFixed(1);
+    const r = smooth.roll.toFixed(1);
+    const g = smooth.g.toFixed(2);
+
+    document.getElementById('val-pitch').textContent = (smooth.pitch >= 0 ? '+' : '') + p;
+    document.getElementById('val-roll').textContent  = (smooth.roll  >= 0 ? '+' : '') + r;
+    document.getElementById('val-g').textContent     = g;
+    document.getElementById('val-axes').textContent  =
+      smooth.ax.toFixed(2) + '/' + smooth.ay.toFixed(2) + '/' + smooth.az.toFixed(2);
+
+    const connected = state.connected && !state.demoMode;
+    document.getElementById('val-status').textContent  = connected ? 'LIVE' : 'DEMO';
+    document.getElementById('val-status').style.color  = connected ? 'var(--green)' : 'var(--amber)';
+
+    document.getElementById('ah-readout').textContent =
+      'P:' + (smooth.pitch >= 0 ? '+' : '') + p + '°  R:' + (smooth.roll >= 0 ? '+' : '') + r + '°';
+    document.getElementById('g-readout').textContent  = g + ' G';
+    document.getElementById('compass-readout').textContent =
+      'HDG: ' + Math.round(state.heading).toString().padStart(3, '0') + '°';
+    document.getElementById('axes-readout').textContent =
+      'X:' + smooth.ax.toFixed(2) + '  Y:' + smooth.ay.toFixed(2) + '  Z:' + smooth.az.toFixed(2);
+    document.getElementById('uptime-display').textContent =
+      'UP: ' + state.uptime + 's';
+  }
+}
+
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
