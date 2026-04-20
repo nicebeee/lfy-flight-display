@@ -296,7 +296,11 @@
       <div id="status-dot"></div>
       <span id="status-text">DISCONNECTED</span>
     </div>
-    <div style="font-size:11px;color:#4a7a9b;" id="uptime-display">UP: 0s</div>
+    <div style="display:flex;align-items:center;gap:10px;">
+      <div id="vib-indicator" style="width:10px;height:10px;border-radius:50%;background:#1a3050;transition:all 0.1s;"></div>
+      <span id="vib-label" style="font-size:11px;color:#4a7a9b;">VIB: 0</span>
+      <span style="font-size:11px;color:#4a7a9b;" id="uptime-display">UP: 0s</span>
+    </div>
   </div>
 
   <!-- LEFT PANEL -->
@@ -312,10 +316,17 @@
     </div>
 
     <!-- G-Meter -->
-    <div class="instrument" style="height:130px;">
+    <div class="instrument" style="height:115px;">
       <div class="instrument-title">G-FORCE</div>
-      <canvas id="g-canvas" width="190" height="90"></canvas>
+      <canvas id="g-canvas" width="190" height="75"></canvas>
       <div class="instrument-value" id="g-readout">1.00 G</div>
+    </div>
+
+    <!-- Temperature -->
+    <div class="instrument" style="height:115px;">
+      <div class="instrument-title">TEMPERATURE</div>
+      <canvas id="temp-canvas" width="190" height="75"></canvas>
+      <div class="instrument-value" id="temp-readout">-- °C</div>
     </div>
 
   </div>
@@ -407,6 +418,8 @@ const state = {
   demoT: 0,
   uptime: 0,
   heading: 0,
+  temp: 25,
+  vib: 0,
 };
 
 // ─── MQTT ───────────────────────────────────────────────────────────────────
@@ -439,10 +452,12 @@ mqttClient.on('connect', () => {
 mqttClient.on('message', (topic, message) => {
   try {
     const d = JSON.parse(message.toString());
-    if (d.p != null) state.pitch  = d.p;
-    if (d.r != null) state.roll   = d.r;
-    if (d.g != null) state.g      = d.g;
-    if (d.v != null && !d.v) startDemoMode();
+    if (d.p   != null) state.pitch = d.p;
+    if (d.r   != null) state.roll  = d.r;
+    if (d.g   != null) state.g     = d.g;
+    if (d.t   != null) state.temp  = d.t;
+    if (d.vib != null) state.vib   = d.vib;
+    if (d.v   != null && !d.v) startDemoMode();
   } catch(e) {}
 });
 
@@ -871,6 +886,63 @@ function drawGMeter(g) {
   }
 }
 
+// Temperature gauge
+const tempCanvas = document.getElementById('temp-canvas');
+const tempCtx = tempCanvas.getContext('2d');
+
+function drawTemp(t) {
+  const W = tempCanvas.width, H = tempCanvas.height;
+  tempCtx.clearRect(0, 0, W, H);
+
+  const cx = W / 2, cy = H - 10;
+  const R = H - 20;
+  const startAngle = Math.PI;
+  const endAngle   = 0;
+
+  // Background arc
+  tempCtx.strokeStyle = '#1a3050';
+  tempCtx.lineWidth = 18;
+  tempCtx.beginPath();
+  tempCtx.arc(cx, cy, R, startAngle, endAngle, false);
+  tempCtx.stroke();
+
+  // Range: 0..80°C
+  const ratio = Math.min(Math.max(t / 80, 0), 1);
+  const angle  = startAngle + ratio * Math.PI;
+
+  let color = '#00cfff';
+  if (t > 60) color = '#ff3333';
+  else if (t > 40) color = '#ffb300';
+
+  tempCtx.strokeStyle = color;
+  tempCtx.lineWidth = 14;
+  tempCtx.shadowColor = color;
+  tempCtx.shadowBlur = 10;
+  tempCtx.beginPath();
+  tempCtx.arc(cx, cy, R, startAngle, angle, false);
+  tempCtx.stroke();
+  tempCtx.shadowBlur = 0;
+
+  // Needle
+  const nx = cx + R * Math.cos(angle);
+  const ny = cy + R * Math.sin(angle);
+  tempCtx.strokeStyle = '#ffffff';
+  tempCtx.lineWidth = 2;
+  tempCtx.beginPath();
+  tempCtx.moveTo(cx, cy);
+  tempCtx.lineTo(nx, ny);
+  tempCtx.stroke();
+
+  // Labels
+  tempCtx.fillStyle = '#4a7a9b';
+  tempCtx.font = '9px Courier New';
+  tempCtx.textAlign = 'center';
+  for (const [v, label] of [[0,'0'],[20,'20'],[40,'40'],[60,'60'],[80,'80']]) {
+    const a = startAngle + (v / 80) * Math.PI;
+    tempCtx.fillText(label, cx + (R + 10) * Math.cos(a), cy + (R + 10) * Math.sin(a));
+  }
+}
+
 // Compass tape
 const compassCanvas = document.getElementById('compass-canvas');
 const compassCtx = compassCanvas.getContext('2d');
@@ -1063,6 +1135,7 @@ function animate(time) {
   if (frameCount % 2 === 0) {
     drawAH(smooth.pitch, smooth.roll);
     drawGMeter(smooth.g);
+    drawTemp(state.temp);
     drawCompass(state.heading);
     drawAxes(smooth.ax, smooth.ay, smooth.az);
   }
@@ -1085,13 +1158,21 @@ function animate(time) {
 
     document.getElementById('ah-readout').textContent =
       'P:' + (smooth.pitch >= 0 ? '+' : '') + p + '°  R:' + (smooth.roll >= 0 ? '+' : '') + r + '°';
-    document.getElementById('g-readout').textContent  = g + ' G';
+    document.getElementById('g-readout').textContent   = g + ' G';
+    document.getElementById('temp-readout').textContent = state.temp.toFixed(1) + ' °C';
     document.getElementById('compass-readout').textContent =
       'HDG: ' + Math.round(state.heading).toString().padStart(3, '0') + '°';
     document.getElementById('axes-readout').textContent =
       'X:' + smooth.ax.toFixed(2) + '  Y:' + smooth.ay.toFixed(2) + '  Z:' + smooth.az.toFixed(2);
-    document.getElementById('uptime-display').textContent =
-      'UP: ' + state.uptime + 's';
+    document.getElementById('uptime-display').textContent = 'UP: ' + state.uptime + 's';
+
+    // Вибро-индикатор
+    const vibDot = document.getElementById('vib-indicator');
+    const isVib  = state.vib > 0;
+    vibDot.style.background   = isVib ? '#ffb300' : '#1a3050';
+    vibDot.style.boxShadow    = isVib ? '0 0 8px #ffb300' : 'none';
+    document.getElementById('vib-label').textContent = 'VIB: ' + state.vib + '/s';
+    document.getElementById('vib-label').style.color = isVib ? '#ffb300' : '#4a7a9b';
   }
 }
 
