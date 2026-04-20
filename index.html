@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ESP32 Flight Display</title>
+<title>ESP8266 Flight Display</title>
 <style>
   :root {
     --green:  #00ff88;
@@ -212,6 +212,77 @@
     animation: blink 1.5s ease-in-out infinite;
   }
   @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+  /* ─── MOBILE PORTRAIT (≤ 600px) ─────────────────────────────── */
+  @media (max-width: 600px) {
+    body { overflow-y: auto; height: auto; }
+
+    #cockpit {
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 40px auto auto auto;
+      height: auto;
+      min-height: 100vh;
+      padding: 4px;
+      gap: 4px;
+    }
+
+    #top-bar {
+      grid-column: 1 / -1;
+      padding: 0 10px;
+    }
+    #top-bar .logo { font-size: 10px; letter-spacing: 1px; }
+    #top-bar #uptime-display { display: none; }
+
+    #viewport-wrap {
+      grid-column: 1 / -1;
+      height: 52vw;
+      min-height: 200px;
+    }
+
+    #left-panel, #right-panel {
+      flex-direction: row;
+      flex-wrap: wrap;
+    }
+    #left-panel  { grid-column: 1; }
+    #right-panel { grid-column: 2; }
+
+    #left-panel  .instrument,
+    #right-panel .instrument { flex: 1; min-width: 0; }
+
+    #bottom-bar {
+      grid-column: 1 / -1;
+      grid-template-columns: repeat(3, 1fr);
+      padding: 4px 8px;
+      height: auto;
+      gap: 4px;
+    }
+    .data-cell .value { font-size: 16px; }
+    .data-cell:nth-child(4),
+    .data-cell:nth-child(5) { display: none; }
+
+    .instrument canvas { max-width: 100%; height: auto !important; }
+    #ah-canvas    { width: 100% !important; height: auto !important; }
+    #g-canvas     { width: 100% !important; height: auto !important; }
+    #compass-canvas { width: 100% !important; height: auto !important; }
+    #axes-canvas  { width: 100% !important; height: auto !important; }
+  }
+
+  /* ─── MOBILE LANDSCAPE (высота ≤ 500px) ─────────────────────── */
+  @media (max-height: 500px) and (orientation: landscape) {
+    #cockpit {
+      grid-template-columns: 160px 1fr 160px;
+      grid-template-rows: 36px 1fr 60px;
+      height: 100vh;
+      padding: 3px;
+      gap: 3px;
+    }
+    #top-bar .logo { font-size: 10px; letter-spacing: 1px; }
+    #top-bar #uptime-display { display: none; }
+    .data-cell .value { font-size: 15px; }
+    #bottom-bar { padding: 0 8px; }
+    .instrument { padding: 4px; }
+    .instrument-title { font-size: 8px; margin-bottom: 3px; }
+  }
 </style>
 </head>
 <body>
@@ -220,7 +291,7 @@
 
   <!-- TOP BAR -->
   <div id="top-bar">
-    <div class="logo">✈ ESP32 FLIGHT DISPLAY</div>
+    <div class="logo">✈ FLIGHT DISPLAY</div>
     <div id="ws-status">
       <div id="status-dot"></div>
       <span id="status-text">DISCONNECTED</span>
